@@ -1,5 +1,23 @@
 # ระบบจัดการสหกิจศึกษา (Co-operative Education Management System)
 
+**Software Engineering Team Repository**
+
+Repository สำหรับทีมพัฒนาระบบจัดการสหกิจศึกษา โดยเริ่มจากโค้ดต้นแบบ [`kirawat1/Co_project`](https://github.com/kirawat1/Co_project) ณ commit `869bc76` และพัฒนาต่อยอดตาม Issue และ Sprint ของทีม
+
+- [แนวทางการทำงานร่วมกันและ Git workflow](CONTRIBUTING.md)
+- [GitHub Issues](https://github.com/sarunph-ctrl/coop-se-team/issues) · [Pull Requests](https://github.com/sarunph-ctrl/coop-se-team/pulls) · [CI](https://github.com/sarunph-ctrl/coop-se-team/actions)
+
+### โครงสร้าง Repository
+
+| โฟลเดอร์ | หน้าที่ |
+| --- | --- |
+| `Frontend/` | React, TypeScript, Vite และ Playwright tests |
+| `backend/` | Node.js, Express, REST API, Prisma migrations และ Jest tests |
+| `docs/` | เอกสารออกแบบระบบ ฐานข้อมูล และการติดตั้ง |
+| `.github/` | Issue templates, Pull Request template และ GitHub Actions CI |
+
+เริ่มงานจาก `develop` แล้วเปิด Pull Request กลับไปที่ `develop` ตามขั้นตอนใน `CONTRIBUTING.md` สำหรับวิธีติดตั้งและรันระบบให้ดูหัวข้อด้านล่าง
+
 เว็บแอปพลิเคชันจัดการสหกิจศึกษาของวิทยาลัยการคอมพิวเตอร์ มหาวิทยาลัยขอนแก่น
 รวมงานตั้งแต่นักศึกษายื่นคำร้อง ส่งเอกสาร ออกหนังสือราชการ นัดนิเทศ จนถึงส่งแบบประเมินและเล่มรายงานไว้ในระบบเดียว
 รองรับหลายหลักสูตรในวิทยาลัย (แต่ละหลักสูตรมีรอบ กำหนดส่ง และอาจารย์ประจำวิชาของตัวเอง)

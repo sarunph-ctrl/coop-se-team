@@ -53,3 +53,20 @@ docs/superpowers/
 # จำลองรอบ (scripts/dev/simulate_round.js)
 backend/scripts/dev/.sim-state
 backend/scripts/dev/sim-report.txt
+
+# Local workspace artifacts and environment secrets
+/tmp/
+/output/
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.pem
+*.key
+*.pfx
+*.p12
+*.tsbuildinfo

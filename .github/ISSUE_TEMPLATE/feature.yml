@@ -1,0 +1,23 @@
+name: Feature / User Story
+description: วางแผนฟีเจอร์หรือความต้องการของผู้ใช้งาน
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: User Story
+      placeholder: ในฐานะ ... ฉันต้องการ ... เพื่อ ...
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      placeholder: กรณีที่ ... เมื่อ ... จะต้อง ...
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: ข้อมูลประกอบ / Dependency

@@ -1,0 +1,21 @@
+name: Engineering Task
+description: งานด้านเทคนิค เอกสาร การออกแบบ และการทดสอบ
+title: "[Task] "
+labels: [task]
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: เป้าหมายและขอบเขตงาน
+    validations:
+      required: true
+  - type: textarea
+    id: deliverable
+    attributes:
+      label: สิ่งส่งมอบ / เกณฑ์งานเสร็จ
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: งานที่เกี่ยวข้อง / Dependency
