@@ -29,6 +29,10 @@ const HOME_BY_ROLE: Record<Role, string> = {
 // ------------------------------------------------------
 // VALIDATION RULES
 // ------------------------------------------------------
+const EMAIL_HINT = import.meta.env.DEV
+  ? "@kkumail.com หรือ @kku.ac.th (ทดสอบ: @example.ac.th, @example.com)"
+  : "@kkumail.com หรือ @kku.ac.th";
+
 function validateLogin(username: string, password: string): string | null {
   const u = username.trim();
   const p = password.trim();
@@ -37,8 +41,11 @@ function validateLogin(username: string, password: string): string | null {
   if (!u) return "กรุณากรอกอีเมลมหาวิทยาลัย";
 
   const uniEmail = /^[^@\s]+@(kkumail\.com|kku\.ac\.th)$/i;
-  if (!uniEmail.test(u)) {
-    return "กรุณากรอกอีเมลมหาวิทยาลัยให้ถูกต้อง (@kkumail.com หรือ @kku.ac.th)";
+  // Seeded sample accounts use reserved example domains during development.
+  const demoEmail = import.meta.env.DEV && /^[^@\s]+@example\.(ac\.th|com)$/i.test(u);
+  if (!uniEmail.test(u) && !demoEmail) {
+    const message = import.meta.env.DEV ? "กรุณากรอกอีเมลให้ถูกต้อง" : "กรุณากรอกอีเมลมหาวิทยาลัยให้ถูกต้อง";
+    return `${message} (${EMAIL_HINT})`;
   }
 
   if (!p) {
@@ -56,7 +63,7 @@ const REMEMBER_KEY = "coop.rememberLogin";
 function readRemembered(): { role: Role; email: string } | null {
   try {
     const v = JSON.parse(localStorage.getItem(REMEMBER_KEY) || "null");
-    return v && typeof v.email === "string" && typeof v.role === "string" ? v : null;
+    return v && typeof v.email === "string" && ALL_ROLES.includes(v.role) ? v : null;
   } catch { return null; }
 }
 function saveRemembered(remember: boolean, role: Role, email: string) {
@@ -94,10 +101,11 @@ export default function LoginPage() {
 
   const navigate = useNavigate();
   const roleText = useMemo(() => ROLE_LABEL[role], [role]);
+  const busy = loading || !!notice;
 
 
 
-  const usernamePlaceholder = "example@kkumail.com หรือ @kku.ac.th";
+  const usernamePlaceholder = "example@kkumail.com";
 
   useEffect(() => {
     setError("");
@@ -111,6 +119,7 @@ export default function LoginPage() {
   // ------------------------------------------------------
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError("");
     setNotice("");
     setLoading(true);
@@ -173,7 +182,7 @@ export default function LoginPage() {
   // RENDER UI (CSS เดิมทั้งหมด)
   // ------------------------------------------------------
   return (
-    <div className="screen">
+    <main className="screen login-screen">
       <div className="card">
         {/* ฝั่งซ้าย */}
         <div className="panel-left">
@@ -210,7 +219,7 @@ export default function LoginPage() {
                 marginBottom: 10,
                 fontSize: 16,
                 fontWeight: 800,
-                color: "#0f172a",
+                color: "var(--text)",
                 marginLeft: 2,
               }}
             >
@@ -219,12 +228,14 @@ export default function LoginPage() {
           )}
 
           {/* เลือกบทบาท */}
-          <div className="segment" role="tablist">
+          <div className="segment" role="group" aria-label="เลือกบทบาท">
             {ALL_ROLES.map((r) => (
               <button
                 key={r}
                 className={`seg ${role === r ? "active" : ""}`}
                 type="button"
+                aria-pressed={role === r}
+                disabled={busy}
                 onClick={() => {
                   setRole(r);
                   setUsername("");
@@ -236,8 +247,8 @@ export default function LoginPage() {
           </div>
 
           {/* ฟอร์มเข้าสู่ระบบ */}
-          <form onSubmit={onSubmit} className="form" noValidate>
-            <label className="label" htmlFor="username" style={{ marginLeft: 10 }}>
+          <form onSubmit={onSubmit} className="form" noValidate aria-busy={loading}>
+            <label className="label" htmlFor="username">
               ชื่อผู้ใช้ (Username)
             </label>
             <input
@@ -245,20 +256,28 @@ export default function LoginPage() {
               className="input"
               type="email" // เปลี่ยนจาก text เป็น email เพื่อให้คีย์บอร์ดมือถือรองรับ
               autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              aria-describedby="username-hint login-feedback"
+              disabled={busy}
               placeholder={usernamePlaceholder}
               value={username}
               onChange={(e) => setUsername(e.target.value)} // เอา onlyDigits และ slice(0, 10) ออก
               required
               inputMode="email" // เปลี่ยนเป็น email สำหรับทุกบทบาท
             />
+            <p id="username-hint" className="login-hint">{EMAIL_HINT}</p>
 
-            <label className="label" htmlFor="password" style={{ marginLeft: 10 }}>
+            <label className="label" htmlFor="password">
               รหัสผ่าน
-</label>
+            </label>
             <input
               id="password"
               className="input"
               type="password"
+              autoComplete="current-password"
+              aria-describedby="login-feedback"
+              disabled={busy}
               placeholder="รหัสผ่าน"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -269,18 +288,18 @@ export default function LoginPage() {
               <input
                 type="checkbox"
                 checked={remember}
+                disabled={busy}
                 onChange={(e) => setRemember(e.target.checked)}
-                style={{ marginLeft: 8 }}
               />
               <span>จดจำฉันไว้</span>
             </label>
 
-            <div aria-live="polite">
+            <div id="login-feedback" aria-live="polite" aria-atomic="true">
               {error && <div className="alert error">{error}</div>}
               {notice && <div className="alert ok">{notice}</div>}
             </div>
 
-            <button className="btn" type="submit" disabled={loading}>
+            <button className="btn" type="submit" disabled={busy}>
               {loading ? <BusyLabel text="กำลังเข้าสู่ระบบ…" /> : "เข้าสู่ระบบ"}
             </button>
           </form>
@@ -336,7 +355,7 @@ export default function LoginPage() {
 
       {/* CSS เดิมของคุณทั้งหมด */}
       <style>{css("#0074B7")}</style>
-    </div>
+    </main>
   );
 }
 
@@ -353,7 +372,15 @@ function css(IOS_BLUE: string) {
   body{ margin:0; font-family: var(--font-ui); line-height: 1.55; letter-spacing: .1px; color:#0a0a0a; background:#fff; }
   input,button,select,textarea{ font: inherit }
 
-  .screen{ min-height:100vh; display:flex; align-items:center; justify-content:center; background: radial-gradient(1200px 700px at 80% -10%, #E6F0FF 0%, #F7FAFF 40%, #FFFFFF 100%); padding: 32px 16px; }
+  .screen{ min-height:100vh; min-height:100dvh; display:flex; align-items:center; justify-content:center; background: radial-gradient(1200px 700px at 80% -10%, #E6F0FF 0%, #F7FAFF 40%, #FFFFFF 100%); padding: 32px 16px; }
+  .login-screen > .card{ padding:0; }
+  .login-screen .topbar{ position:static; padding:0 0 16px; }
+  .login-screen .panel-right{ min-width:0; }
+  .login-screen .label{ margin-left:0; }
+  .login-hint{ margin:-4px 0 8px; font-size:12px; color:var(--text-muted); overflow-wrap:anywhere; }
+  .login-screen .input::placeholder{ color:var(--text-muted); opacity:1; }
+  .login-screen .remember input{ margin:0; flex-shrink:0; }
+  .login-screen .btn-ico{ width:44px; height:44px; }
 
   .card{ width:100%; max-width:980px; background:rgba(255,255,255,.8); backdrop-filter: blur(12px); border:1px solid rgba(0,0,0,.06); border-radius:24px; overflow:hidden; box-shadow: var(--shadow); display:grid; grid-template-columns: 1.1fr 1fr; }
 
@@ -373,6 +400,10 @@ function css(IOS_BLUE: string) {
   .segment{ display:grid; grid-template-columns:repeat(3,1fr); gap:6px; background:#EFF3FF; border:1px solid rgba(10,132,255,.15); padding:6px; border-radius:14px; margin-bottom:16px }
   .seg{ border:0; background:transparent; padding:10px 12px; border-radius:11px; font-weight:700; color:#4b5563 }
   .seg.active{ background:#fff; color:#111827; box-shadow:0 1px 0 rgba(0,0,0,.02), 0 6px 18px rgba(10,132,255,.18) }
+  .seg{ min-height:44px; cursor:pointer; transition:background-color .15s, color .15s; }
+  .seg:hover:not(.active):not(:disabled){ background:var(--hover-bg); color:var(--text); }
+  .seg:focus-visible, .remember input:focus-visible{ outline:2px solid var(--focus-ring, var(--ios-blue)); outline-offset:3px; }
+  .seg:disabled{ cursor:wait; }
 
   .form{ display:grid; gap:10px }
 
@@ -391,6 +422,11 @@ function css(IOS_BLUE: string) {
 
   @media (min-width: 1024px){ .panel-left{ display:flex; flex-direction:column; justify-content:center } .panel-right{ padding:36px 34px } }
   @media (max-width: 1023px){ .card{ grid-template-columns: 1fr } }
+  @media (max-width: 480px){
+    .login-screen{ padding:20px 16px; }
+    .login-screen .panel-right{ padding:24px 20px; }
+    .login-screen .seg{ padding:10px 4px; }
+  }
 
   /* ===== DARK MODE ===== */
   [data-theme="dark"] .screen {

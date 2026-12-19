@@ -37,10 +37,12 @@ export function ThemeToggleBtn() {
   const { theme, toggle } = useTheme();
   return (
     <button
+      type="button"
       className="btn-ico"
       onClick={toggle}
       title={theme === "dark" ? "เปลี่ยนเป็น Light Mode" : "เปลี่ยนเป็น Dark Mode"}
       aria-label="toggle dark mode"
+      aria-pressed={theme === "dark"}
     >
       {theme === "dark" ? <SunIcon /> : <MoonIcon />}
     </button>

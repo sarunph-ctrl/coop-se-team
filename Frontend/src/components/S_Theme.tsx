@@ -79,6 +79,7 @@ function css(IOS_BLUE: string) {
 
   /* ===== CSS VARIABLES: Dark mode ===== */
   [data-theme="dark"] {
+    --focus-ring: #93c5fd;
     --bg:          #0f172a;
     --bg-gradient: #0f172a;
     --surface:     #1e293b;
@@ -108,6 +109,14 @@ function css(IOS_BLUE: string) {
     -webkit-font-smoothing: antialiased;
   }
   input, button, select, textarea { font: inherit; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 
   /* ===== APP BACKGROUND ===== */
   .app-bg {
@@ -230,7 +239,7 @@ function css(IOS_BLUE: string) {
   }
   .input:focus { border-color: var(--ios-blue); box-shadow: 0 0 0 4px rgba(10,132,255,.18); }
   .input:disabled { background: #f1f5f9; color: #94a3b8; cursor: not-allowed; }
-  [data-theme="dark"] .input::placeholder { color: var(--text-sub); }
+  [data-theme="dark"] .input::placeholder { color: var(--text-muted); }
   .label { font-weight: 700; color: var(--text); font-size: 14px; }
 
   /* ===== BUTTONS =====
@@ -255,8 +264,8 @@ function css(IOS_BLUE: string) {
   .btn-secondary:focus-visible, .btn-ghost:focus-visible, .btn-outline:focus-visible,
   .btn-success:focus-visible, .btn-danger:focus-visible, .btn-warning:focus-visible, .btn-danger-outline:focus-visible,
   .action-btn:focus-visible, .btn-copy:focus-visible, .close-btn:focus-visible,
-  .btn-ico:focus-visible, .btn-link:focus-visible {
-    outline: 2px solid var(--ios-blue); outline-offset: 2px;
+  .btn-ico:focus-visible, .btn-link:focus-visible, .modal-close:focus-visible {
+    outline: 2px solid var(--focus-ring, var(--ios-blue)); outline-offset: 2px;
   }
 
   /* ── Primary (solid brand blue) ── */
@@ -573,7 +582,7 @@ function css(IOS_BLUE: string) {
     color-scheme: dark;
   }
   [data-theme="dark"] input::placeholder,
-  [data-theme="dark"] textarea::placeholder { color: #64748b !important; }
+  [data-theme="dark"] textarea::placeholder { color: #94a3b8 !important; }
   [data-theme="dark"] input:focus,
   [data-theme="dark"] textarea:focus,
   [data-theme="dark"] select:focus {

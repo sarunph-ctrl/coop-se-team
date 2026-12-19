@@ -25,7 +25,7 @@ const TESTS = path.join(FRONTEND, 'tests');
 
 const UNIT_SPECS = ['announcementYears', 'bangkokDate', 'bulkLetters', 'buttonStyles', 'deadlines', 'internshipForms', 'letterLayout',
   'letterRecipient', 'letterUtils', 'reviewStudents', 'studentSteps'];
-const MOCK_UI_SPECS = ['admin', 'admin.interaction', 'student', 'student.interaction', 'teacher', 'ux-fixes'];
+const MOCK_UI_SPECS = ['admin', 'admin.interaction', 'student', 'student.interaction', 'teacher', 'ux-fixes', 'login-polish'];
 const spec = (names) => names.map((n) => `tests/${n}.spec.ts`);
 const pw = (names, extra = '') => `npx playwright test ${spec(names).join(' ')}${extra}`;
 
