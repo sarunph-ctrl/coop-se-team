@@ -18,7 +18,8 @@
 
 | งาน / Lab | ไฟล์หรือโฟลเดอร์ที่ส่ง | วันที่ส่ง | สถานะ |
 | --- | --- | --- | --- |
-| (Lab04) Process Flow — Activity Diagram T005 | [ไฟล์แบบเดิมและแบบแก้ไข](design/process-flow/README.md) | 2026-12-19 | อัปโหลดบน GitHub แล้ว |
+| (Lab04) Stakeholder Map | [ไฟล์ Stakeholder Map](requirements/stakeholder/README.md) | 2026-12-19 | อัปโหลดบน GitHub แล้ว |
+| (Lab04) Process Flow — Activity Diagrams | [ไฟล์ Activity Diagram ทั้ง 4 ฉบับ](design/activity-diagrams/README.md) | 2026-12-19 | อัปโหลดบน GitHub แล้ว |
 
 ## ตรวจสอบการพัฒนา
 
