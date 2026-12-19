@@ -37,6 +37,8 @@
 6. ให้เพื่อนร่วมทีมอย่างน้อยหนึ่งคน review หลังแก้ข้อคิดเห็นและ CI ผ่าน จึง merge
 7. เมื่อจบ Sprint ให้เปิด PR จาก `develop` ไป `main` หลังตรวจสอบงานรวม ใช้ merge commit สำหรับ PR นี้เพื่อรักษาประวัติ branch
 
+หลัง merge งานเข้า `develop` ให้ปิด Issue ที่ทำเสร็จแล้วด้วยตัวเอง เนื่องจาก `main` เป็น default branch ของ repository และลบเฉพาะ branch งานที่ merge แล้ว เก็บ `develop` ไว้สำหรับ Sprint ต่อไป
+
 ## Commit messages
 
 ใช้รูปแบบ `type: description` เช่น `feat: add application form`, `fix: validate student ID`, `docs: update use case` หรือ `test: cover login failure` โดยใช้ `refactor`, `chore` ได้ตามลักษณะงาน

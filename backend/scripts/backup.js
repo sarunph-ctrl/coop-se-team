@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const { spawn, spawnSync } = require('child_process');
-const { pipeline } = require('stream');
+const { pipeline, Writable } = require('stream');
 
 const BACKEND_DIR = path.join(__dirname, '..');
 const UPLOADS_DIR = path.join(BACKEND_DIR, 'uploads');
@@ -331,14 +331,16 @@ async function scanDump(file) {
     if (/^-- Dump completed/.test(line)) completed = true;
   };
   await new Promise((resolve, reject) => {
-    const gunzip = zlib.createGunzip();
-    pipeline(fs.createReadStream(file), gunzip, (err) => (err ? reject(err) : resolve()));
-    gunzip.on('data', (chunk) => {
-      const s = carry + chunk.toString('utf8');
-      const lines = s.split('\n');
-      carry = lines.pop();
-      for (const l of lines) onLine(l);
+    const sink = new Writable({
+      write(chunk, encoding, callback) {
+        const s = carry + chunk.toString('utf8');
+        const lines = s.split('\n');
+        carry = lines.pop();
+        for (const l of lines) onLine(l);
+        callback();
+      },
     });
+    pipeline(fs.createReadStream(file), zlib.createGunzip(), sink, (err) => (err ? reject(err) : resolve()));
   });
   if (carry) onLine(carry);
   return { tables, completed };
