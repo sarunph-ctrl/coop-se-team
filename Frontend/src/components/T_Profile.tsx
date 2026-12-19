@@ -1,0 +1,328 @@
+import { LoadingBlock } from "./Spinner";
+import { useEffect, useRef, useState } from "react";
+import { IcUser, IcEdit } from "./icons";
+import { apiFetch } from "../utils/apiFetch";
+import { notify } from "../utils/notify";
+import Modal from "./Modal";
+import S_ChangePasswordModal from "./S_ChangePasswordModal";
+
+/* =========================
+   Types & Enums
+========================= */
+export type TeacherProfile = {
+  id?: number;
+  prefix?: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  faculty?: string;
+  major?: string;
+};
+
+const EMPTY: TeacherProfile = {
+  prefix: "",
+  firstName: "",
+  lastName: "",
+  email: "",
+  phone: "",
+  faculty: "",
+  major: "",
+};
+
+const PREFIX_OPTIONS = [
+  "ผศ.",
+  "ผศ. ดร.",
+  "รศ.",
+  "รศ. ดร.",
+  "ศ.",
+  "ศ. ดร.",
+  "อ.",
+  "อ. ดร.",
+];
+
+
+export default function T_Profile() {
+  const [profile, setProfile] = useState<TeacherProfile>({ ...EMPTY });
+  const [form, setForm] = useState<TeacherProfile>({ ...EMPTY });
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isPasswordOpen, setIsPasswordOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [savedMsg, setSavedMsg] = useState("");
+
+  const [prefixOptions, setPrefixOptions] = useState<string[]>(PREFIX_OPTIONS);
+  const [departments, setDepartments] = useState<string[]>([]);
+
+  const timerRef = useRef<number | null>(null);
+
+  // ---------- Fetch Data ----------
+  const fetchProfile = async () => {
+    try {
+      setLoading(true);
+      const res = await apiFetch("/api/teacher/me");
+      if (res.ok) {
+        const data = await res.json();
+        setProfile({
+          ...data,
+          major: data.major || data.department || ""
+        });
+      }
+    } catch (err) {
+      console.error("Fetch error:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchPrefixes = async () => {
+    try {
+      const res = await apiFetch("/api/teacher/prefixes");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ok && data.prefixes?.length > 0) setPrefixOptions(data.prefixes);
+    } catch {
+      // fallback to hardcoded PREFIX_OPTIONS already set as default
+    }
+  };
+
+  const fetchDepartments = async () => {
+    try {
+      const res = await apiFetch("/api/admin/majors");
+      const data = await res.json();
+      if (data.ok) setDepartments(data.majors);
+    } catch { /* fallback: empty list */ }
+  };
+
+  useEffect(() => {
+    fetchProfile();
+    fetchPrefixes();
+    fetchDepartments();
+    return () => { if (timerRef.current) window.clearTimeout(timerRef.current); };
+  }, []);
+
+  const handleSave = async () => {
+    try {
+      const res = await apiFetch("/api/teacher/me", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+
+      if (res.ok) {
+        const result = await res.json();
+        const updatedData = result.data || form;
+        setProfile(updatedData);
+        setSavedMsg("บันทึกข้อมูลสำเร็จ");
+        const newName = `${updatedData.firstName || ""} ${updatedData.lastName || ""}`.trim();
+        localStorage.setItem("coop.teacher.displayName", newName);
+        // แจ้ง T_App.tsx ให้อัปเดต displayName (storage event ไม่ยิงใน tab เดียวกัน)
+        window.dispatchEvent(new CustomEvent("teacherNameUpdated", { detail: newName }));
+
+        if (timerRef.current) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => setSavedMsg(""), 3000);
+        setIsModalOpen(false);
+      } else {
+        const result = await res.json().catch(() => ({}));
+        notify.error(result.message || "บันทึกไม่สำเร็จ กรุณาลองใหม่");
+      }
+    } catch {
+      notify.error("ไม่สามารถบันทึกข้อมูลได้");
+    }
+  };
+
+  if (loading) return <LoadingBlock text="กำลังโหลดข้อมูลโปรไฟล์…" style={{ padding: 100, textAlign: 'center', color: '#64748b' }} />;
+
+  const isFirstTime = !profile.firstName || profile.firstName === "";
+
+  // Helper สำหรับแสดงชื่อสาขา (เผื่อเจอคำย่อเก่า ให้แปลงก่อน ถ้าไม่เจอให้ใช้ชื่อตรงๆ)
+  const displayMajor = profile.major || "-";
+
+  return (
+    <div className="page" style={{ padding: "40px 20px", maxWidth: "900px", margin: "0 auto" }}>
+      <style>{PROFILE_CSS}</style>
+      {isPasswordOpen && (
+        <S_ChangePasswordModal
+          onClose={() => setIsPasswordOpen(false)}
+          hint="ใช้เข้าสู่ระบบด้วยอีเมลและรหัสผ่าน ถ้ายังไม่เคยเปลี่ยน รหัสผ่านปัจจุบันคือรหัสที่เจ้าหน้าที่ตั้งให้"
+        />
+      )}
+
+      {/* Header */}
+      <div style={{ marginBottom: "28px", textAlign: 'center' }}>
+        <h1 style={{ fontSize: "28px", fontWeight: 800, margin: 0, color: '#1e293b' }}>โปรไฟล์ของฉัน</h1>
+        <p style={{ color: "#64748b", marginTop: "4px" }}>จัดการข้อมูลส่วนตัวและรายละเอียดการติดต่อ</p>
+      </div>
+
+      {savedMsg && (
+        <div style={{ background: "#dcfce7", color: "#15803d", padding: "12px 20px", borderRadius: "12px", marginBottom: "20px", fontWeight: 700, textAlign: 'center' }}>
+          ✅ {savedMsg}
+        </div>
+      )}
+
+      {/* Profile Card */}
+      <div className="profile-card">
+        {isFirstTime ? (
+          <div style={{ textAlign: 'center', padding: '20px 0' }}>
+            <div style={{ background: '#f8fafc', width: '80px', height: '80px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px' }}>
+              <IcUser width={40} height={40} style={{ color: '#64748b' }} />
+            </div>
+            <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#1e293b', margin: '0 0 8px' }}>ยินดีต้อนรับ!</h2>
+            <p style={{ color: '#64748b', marginBottom: '24px' }}>คุณยังไม่ได้ตั้งค่าโปรไฟล์อาจารย์นิเทศ กรุณากรอกข้อมูลเพื่อเริ่มใช้งาน</p>
+            <button className="btn" onClick={() => { setForm({ ...profile, prefix: profile.prefix ?? "" }); setIsModalOpen(true); }}>
+              ตั้งค่าโปรไฟล์ครั้งแรก
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="card-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                <div style={{ background: '#eff6ff', padding: '10px', borderRadius: '12px' }}>
+                  <IcUser width={30} height={30} style={{ color: '#2563eb' }} />
+                </div>
+                <div>
+                  <div className="profile-title">{profile.prefix ? `${profile.prefix} ` : ""}{profile.firstName} {profile.lastName}</div>
+                  <div className="profile-sub">
+                    {profile.faculty} {profile.major ? `• ${displayMajor}` : ""}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <button className="btn-secondary" onClick={() => setIsPasswordOpen(true)}>
+                  🔑 เปลี่ยนรหัสผ่าน
+                </button>
+                <button className="btn-secondary" onClick={() => { setForm({ ...profile, prefix: profile.prefix ?? "" }); setIsModalOpen(true); }}>
+                  <IcEdit width={16} height={16} /> แก้ไขข้อมูล
+                </button>
+              </div>
+            </div>
+
+            <div className="divider"></div>
+
+            <div className="info-grid-single">
+              <div className="info-row">
+                <span className="label">คำนำหน้า</span>
+                <span className="value">{profile.prefix || "-"}</span>
+              </div>
+              <div className="info-row">
+                <span className="label">ชื่อ-นามสกุล</span>
+                <span className="value">{profile.firstName} {profile.lastName}</span>
+              </div>
+              <div className="info-row">
+                <span className="label">อีเมลมหาวิทยาลัย</span>
+                <span className="value"><span className="email-pill">{profile.email}</span></span>
+              </div>
+              <div className="info-row">
+                <span className="label">เบอร์โทรศัพท์</span>
+                <span className="value">{profile.phone || "-"}</span>
+              </div>
+              <div className="info-row">
+                <span className="label">คณะ</span>
+                <span className="value">{profile.faculty || "-"}</span>
+              </div>
+              <div className="info-row">
+                <span className="label">หลักสูตร</span>
+                <span className="value">{displayMajor}</span>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Modal แก้ไขข้อมูล */}
+      {isModalOpen && (
+        <Modal title={isFirstTime ? "ตั้งค่าโปรไฟล์ครั้งแรก" : "แก้ไขข้อมูลโปรไฟล์"} onClose={() => setIsModalOpen(false)} maxWidth={720}>
+            <p className="profile-sub" style={{ marginBottom: '20px' }}>กรุณากรอกข้อมูลส่วนตัวของคุณเพื่อใช้ในการนิเทศนักศึกษา</p>
+
+            <div className="form-grid">
+              <div style={{ gridColumn: 'span 2' }}>
+                <label className="label">คำนำหน้า</label>
+                <select
+                  className="input"
+                  value={form.prefix ?? ""}
+                  onChange={(e) => setForm({ ...form, prefix: e.target.value })}
+                  style={{ appearance: 'none', background: '#fff url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%23131313%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E") no-repeat right 12px center', backgroundSize: '12px' }}
+                >
+                  <option value="">-</option>
+                  {prefixOptions.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">ชื่อ <span style={{ color: 'red' }}>*</span></label>
+                <input
+                  className="input"
+                  value={form.firstName}
+                  onChange={(e) => setForm({ ...form, firstName: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="label">นามสกุล <span style={{ color: 'red' }}>*</span></label>
+                <input
+                  className="input"
+                  value={form.lastName}
+                  onChange={(e) => setForm({ ...form, lastName: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="label">เบอร์โทรศัพท์</label>
+                <input
+                  className="input"
+                  value={form.phone}
+                  maxLength={10}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })}
+                />
+              </div>
+              <div>
+                <label className="label">อีเมล (ล็อกอิน)</label>
+                <input className="input" value={form.email} disabled style={{ background: "#f1f5f9", cursor: 'not-allowed', color: '#64748b' }} />
+              </div>
+
+              <div style={{ gridColumn: 'span 2' }}>
+                <label className="label">หลักสูตร</label>
+                <select
+                  className="input"
+                  value={form.major || ""}
+                  onChange={(e) => setForm({ ...form, major: e.target.value })}
+                >
+                  <option value="">-- เลือกหลักสูตร --</option>
+                  {departments.map(d => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </div>
+            </div>
+
+            <div className="action-row">
+              <button className="btn-secondary" onClick={() => setIsModalOpen(false)}>ยกเลิก</button>
+              <button className="btn" onClick={handleSave}>บันทึกข้อมูล</button>
+            </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ... Styles
+const PROFILE_CSS = `
+.profile-card{ background:#fff; border-radius:24px; padding:40px; box-shadow:0 10px 30px rgba(15,23,42,.08); border: 1px solid #f1f5f9; }
+.card-head{ display:flex; justify-content:space-between; align-items:center; }
+.profile-title{ font-size:22px; font-weight:800; margin:0; color:#1e293b; }
+.profile-sub{ font-size:14px; color:#64748b; margin-top:4px; }
+.divider{ height:1px; background:#f1f5f9; margin:25px 0; }
+.info-grid-single{ display:grid; gap:12px; }
+.info-row{ display:grid; grid-template-columns:200px 1fr; padding:12px 0; border-bottom:1px solid #f8fafc; }
+.info-row:last-child{ border-bottom:none; }
+.label{ color:#64748b; font-weight:700; font-size:14px; }
+.value{ font-weight:600; color:#1e293b; font-size:15px; }
+.email-pill{ display:inline-block; padding:6px 14px; border-radius:999px; background:#f0f7ff; border:1px solid #e0efff; color:#0369a1; font-size:14px; font-weight:700; }
+.form-grid{ display:grid; grid-template-columns:1fr 1fr; gap:16px 24px; }
+.form-grid .label{ display:block; margin-bottom:8px; }
+@media (max-width: 480px) { .form-grid { grid-template-columns: 1fr !important; } }
+.action-row{ display:flex; justify-content:flex-end; gap:12px; margin-top:32px; }
+/* มือถือ: ป้ายอยู่บนค่า (เดิมคอลัมน์ป้าย 200px ตายตัว → ล้นจอ) · การ์ด padding เล็กลง · ปุ่มแก้ไขขึ้นบรรทัดใหม่ได้ */
+@media (max-width: 600px) {
+  .profile-card{ padding:18px; border-radius:16px; }
+  .card-head{ flex-wrap:wrap; gap:10px; }
+  .info-row{ grid-template-columns:1fr; gap:2px; }
+  .value{ overflow-wrap:anywhere; }
+}
+`;

@@ -1,0 +1,785 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// 1. User & Auth (คงเดิม)
+// ==========================================
+model User {
+  id             Int     @id @default(autoincrement())
+  username       String  @unique
+  password       String?
+  /// สำเนารหัสผ่านแบบถอดได้ (AES-256-GCM, utils/passwordVault.js) ให้เจ้าหน้าที่กดดู — เฉพาะนักศึกษา/อาจารย์
+  passwordEnc    String? @db.Text
+  email          String?
+  role           Role    @default(student)
+  /// เวอร์ชันของ session — เพิ่มเมื่อเปลี่ยน/รีเซ็ตรหัสผ่าน → token เก่าทุกเครื่องใช้ไม่ได้ (ดู utils/session.js)
+  tokenVersion   Int     @default(0)
+  provider       String  @default("credentials")
+  kkuAccessToken String? @db.Text
+
+  student         Student?
+  teacher         Teacher?
+  staffProfile    StaffProfile?
+  companies       Company[]
+  mentors         Mentor[]
+  createdContacts CompanyContact[] @relation("ContactCreatedBy")
+  notifications   Notification[]
+  feedbacks       Feedback[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model SystemConfig {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique // เช่น 'EVALUATION_FORMS'
+  value     String   @db.Text // เก็บข้อมูลเป็น JSON String
+  updatedAt DateTime @updatedAt
+}
+
+// ==========================================
+// 2. Student Data (คงเดิม)
+// ==========================================
+model Student {
+  id        Int    @id @default(autoincrement())
+  studentId String @unique
+
+  prefix       Prefix?
+  firstName    String
+  lastName     String
+  firstNameEn  String?
+  lastNameEn   String?
+  major        String?
+  year         String?
+  phone        String?
+  email        String?
+  studyProgram StudyProgram?
+  gpa          Float?        @default(0.00)
+  activityUnit Int           @default(0)
+  apiSyncedAt  DateTime?
+  advisorName  String? // ชื่ออาจารย์ที่ปรึกษา
+  jobPosition  String? // ตำแหน่งงานที่สนใจ/สมัคร
+  deletedAt    DateTime? // null = active, set = soft-deleted (in trash)
+
+  generalAdvisorId Int?
+  coopAdvisorId    Int?
+  generalAdvisor   Teacher? @relation("GeneralAdvisor", fields: [generalAdvisorId], references: [id], onDelete: SetNull)
+  coopAdvisor      Teacher? @relation("CoopAdvisor", fields: [coopAdvisorId], references: [id], onDelete: SetNull)
+
+  userId Int  @unique
+  user   User @relation(fields: [userId], references: [id])
+
+  coop      StudentCoop?
+  documents Document[]
+  emails    StudentEmail[]
+  visits    Visit[]
+
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  coopApplicationForm    CoopApplicationForm?
+  t002Form               CoopT002Form?
+  t003Form               CoopT003Form?
+  supervisionAppointment SupervisionAppointment?
+}
+
+// ==========================================
+// 3. Coop Process (แก้ไขใหม่ให้ตรง Workflow)
+// ==========================================
+model StudentCoop {
+  id Int @id @default(autoincrement())
+
+  studentId Int        @unique
+  student   Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  // Status Workflow (ปรับตาม Diagram)
+  status    CoopStatus @default(APPLYING)
+
+  // --- Step 1-3: อาจารย์ตรวจสอบคุณสมบัติ ---
+  // อาจารย์อาจจะ Note เหตุผลที่ไม่ผ่าน (QUALIFICATION_FAILED)
+  teacherCheckComment String?   @db.Text
+  teacherCheckDate    DateTime?
+
+  // --- Step 4: นักศึกษายื่น CP-T000 (เลือกบริษัท) ---
+  companyId String? // ยังเป็น Optional เพราะตอนสมัครครั้งแรกอาจยังไม่เลือก
+  company   Company? @relation(fields: [companyId], references: [id])
+
+  jobPosition String? // ตำแหน่งที่สมัคร
+
+  t000Status  DocStatus @default(WAITING)
+  t000Comment String?   @db.Text
+
+  // --- Step 5-6: เจ้าหน้าที่ตรวจเอกสาร & ออก "เอกสารยื่นสหกิจ" (ใบแรก) ---
+  staffCheckComment    String?   @db.Text // เหตุผลที่ให้แก้เอกสาร (EDITS_REQUIRED)
+  // เลขที่หนังสือ "ที่ อว 660301..." — ห้ามซ้ำข้ามฉบับ (ตรวจใน controller) · หนังสือรวมหลายคน = เลขเดียวกัน + reqLetterBatch เดียวกัน
+  reqDocNumber         String?
+  reqLetterBatch       String? // id หนังสือรวม (null = หนังสือเดี่ยว)
+  reqDocDate           DateTime? // วันที่ออกหนังสือ
+  reqLetterUrl         String? // ไฟล์ PDF ออกเอกสารยื่นสหกิจ
+  // รอลงนาม (ป้ายสำหรับเจ้าหน้าที่) — ตั้งตอนดาวน์โหลดฉบับร่าง ล้างตอนอัปโหลดฉบับลงนาม · เลขที่/วันที่ร่างใช้เติมตอนกลับมาอัปโหลด
+  reqLetterPendingAt   DateTime?
+  reqLetterDraftNumber String?
+  reqLetterDraftDate   DateTime?
+  reqLetterDelivery    String? // วิธีส่งหนังสือให้บริษัท: STUDENT = นักศึกษานำไปยื่นเอง · STAFF = เจ้าหน้าที่จัดส่งให้แล้ว
+
+  // --- Step 7-9: ยื่นบริษัท & รอหนังสือส่งตัว (ใบสอง) ---
+  acceptanceFileUrl String? // ไฟล์ใบตอบรับจากบริษัท (หน้า 13)
+
+  // ข้อมูลสำหรับหนังสือส่งตัว
+  actualStartDate DateTime? // วันเริ่มงานจริง
+  actualEndDate   DateTime? // วันจบงานจริง
+
+  // เลขที่หนังสือส่งตัว — ห้ามซ้ำข้ามฉบับ (ตรวจใน controller) · หนังสือรวม = เลขเดียวกัน + placeLetterBatch เดียวกัน
+  placeDocNumber         String?
+  placeLetterBatch       String? // id หนังสือรวม (null = หนังสือเดี่ยว)
+  placeDocDate           DateTime? // วันที่ออกหนังสือส่งตัว
+  placeLetterUrl         String? // ไฟล์ PDF ส่งตัว
+  // รอลงนามหนังสือส่งตัว (เหมือน reqLetter* ด้านบน)
+  placeLetterPendingAt   DateTime?
+  placeLetterDraftNumber String?
+  placeLetterDraftDate   DateTime?
+  placeLetterDelivery    String? // STUDENT | STAFF (เหมือน reqLetterDelivery)
+
+  // Mentor (พี่เลี้ยง) อาจจะมาใส่ทีหลังตอนเริ่มฝึกงานแล้ว (many-to-many)
+  mentors  Mentor[]
+  // ผู้ติดต่อ (HR) ที่นักศึกษาเลือก — บังคับอย่างน้อย 1 คนก่อนยื่นคำร้อง
+  contacts CompanyContact[] @relation("CoopContacts")
+
+  // ปฏิทินของรอบ (utils/deadlines.js) — ขยายเวลารายคน { T002: "YYYY-MM-DD" } เฉพาะ T000/T002/T003
+  deadlineExtensions Json?
+  // เวลาส่งครั้งแรกของแต่ละขั้น { T000: { at, backfill? } } — ส่งแก้ไม่ทับ (utils/submittedSteps.js)
+  submittedSteps     Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // ความสัมพันธ์: นักศึกษาสหกิจ 1 คน อยู่ในรอบการรับสมัครสหกิจได้แค่รอบเดียว (ถ้าอยากสมัครรอบใหม่ ต้องลบอันเก่าออกก่อน)
+  coopPeriod   CoopPeriod? @relation(fields: [coopPeriodId], references: [id])
+  coopPeriodId Int?
+  @@index([reqDocNumber]) // ตรวจเลขที่ซ้ำ (เลิก unique เพราะหนังสือรวมใช้เลขเดียวกันหลายคน)
+  @@index([placeDocNumber])
+}
+
+model CoopPeriod {
+  id           Int      @id @default(autoincrement())
+  academicYear String // ปีการศึกษา เช่น "2569"
+  semester     Int // ภาคการศึกษา เช่น 1, 2, 3
+  // วันเริ่มต้นตอนสร้างรอบ — ใช้เป็นค่าตั้งต้นของหลักสูตรที่เพิ่มเข้ามาทีหลัง
+  // วันรับสมัคร/เปิดปิด/ช่วงนิเทศจริงอยู่ที่ CoopPeriodMajor (แยกหลักสูตร)
+  startDate    DateTime
+  endDate      DateTime
+  // กำหนดส่งตั้งต้นของวิทยาลัย (utils/deadlines.js) — แถวหลักสูตรที่สร้างใหม่ได้ค่านี้ติดไป · แก้ได้เฉพาะเจ้าหน้าที่
+  deadlines    Json?
+
+  // ความสัมพันธ์: 1 รอบการรับสมัคร มีนักศึกษาเข้าโครงการหลายคน
+  studentCoops         StudentCoop[]
+  majors               CoopPeriodMajor[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([academicYear, semester]) // ป้องกันเจ้าหน้าที่สร้างปีและเทอมซ้ำกัน
+}
+
+model CoopApplicationForm {
+  id        Int     @id @default(autoincrement())
+  studentId Int     @unique
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  // --- ข้อมูลที่อยู่ที่ติดต่อได้ ---
+  // ที่อยู่ติดต่อ — กรอกแยกช่อง ส่วน contactAddress คือข้อความรวมที่ระบบประกอบให้ (ใช้ในเอกสาร PDF)
+  contactAddress     String? @db.Text
+  contactAddrNo      String?
+  contactMoo         String?
+  contactSoi         String?
+  contactRoad        String?
+  contactSubDistrict String?
+  contactDistrict    String?
+  contactProvince    String?
+  contactZipcode     String?
+  contactPhone       String?
+  contactEmail       String?
+
+  // --- ข้อมูลบุคคลฉุกเฉิน ---
+  emergencyName      String?
+  emergencyRelation  String?
+  emergencyJob       String?
+  emergencyWorkplace String?
+  // ที่อยู่ผู้ปกครอง — แยกช่องเช่นกัน (emergencyAddress = ข้อความรวม)
+  emergencyAddress   String? @db.Text
+  emerAddrNo         String?
+  emerMoo            String?
+  emerSoi            String?
+  emerRoad           String?
+  emerSubDistrict    String?
+  emerDistrict       String?
+  emerProvince       String?
+  emerZipcode        String?
+  emergencyPhone     String?
+  emergencyEmail     String?
+
+  // --- ✅ เพิ่ม: ระยะเวลาปฏิบัติงาน (ตามที่ขอ) ---
+  startDate DateTime?
+  endDate   DateTime?
+
+  // --- ✅ เพิ่ม: จุดมุ่งหมายอาชีพ (3 ข้อ) ---
+  careerObjective1 String?
+  careerObjective2 String?
+  careerObjective3 String?
+
+  // --- แบบฟอร์มตรวจสอบการสำเร็จการศึกษา (Google Sheets link) ---
+  gradeSheetUrl String?
+
+  // --- รูปถ่ายนักศึกษา (ชื่อไฟล์ใน uploads/) — พิมพ์ลงกรอบรูปถ่ายของใบสมัคร T000 ---
+  photoPath String?
+
+  updatedAt DateTime @updatedAt
+}
+
+// ==========================================
+// 4. Admin Configuration (คงเดิม)
+// ==========================================
+model CoopCriteria {
+  id                  String                     @id @default(uuid())
+  major               String                     @unique
+  nameTh              String?
+  updatedAt           DateTime                   @updatedAt
+  coopTeachers        CoopTeacherMajor[]
+  docRequirementRules DocumentRequirementMajor[]
+  coopPeriods         CoopPeriodMajor[]
+}
+
+// รอบสหกิจ (ปี/เทอม ใช้ร่วมกัน) × หลักสูตร — แต่ละหลักสูตรตั้งวันรับสมัคร เปิด/ปิด และช่วงนิเทศของตัวเอง
+// ไม่มีแถว = หลักสูตรนั้นยังไม่ได้ตั้งรอบนี้ (ถือว่าปิด)
+model CoopPeriodMajor {
+  periodId             Int
+  major                String
+  startDate            DateTime
+  endDate              DateTime
+  isActive             Boolean      @default(false)
+  supervisionStartDate DateTime?
+  supervisionEndDate   DateTime?
+  isSupervisionOpen    Boolean      @default(false)
+  // กำหนดส่งของหลักสูตรในรอบนี้ (ค่าที่ใช้จริง — utils/deadlines.js) · ไม่มีขั้นไหน = ใช้ค่าเดิมใน SystemConfig
+  deadlines            Json?
+  updatedAt            DateTime     @updatedAt
+  period               CoopPeriod   @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  criteria             CoopCriteria @relation(fields: [major], references: [major], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([periodId, major])
+  @@index([major])
+}
+
+// อาจารย์ประจำวิชาสหกิจ ↔ หลักสูตรที่ดูแล (ปกติ 1 หลักสูตร) — Teacher.isCoopTeacher ตามมาจากตารางนี้เสมอ (มีอย่างน้อย 1 แถว = true)
+model DocumentRequirementMajor {
+  requirementId Int
+  major         String
+  // false = หัวข้อนี้ใช้กับหลักสูตรนี้ (เฉพาะหลักสูตร) · true = หลักสูตรนี้ปิดหัวข้อกลาง (ทุกหลักสูตร) นี้
+  excluded      Boolean             @default(false)
+  requirement   DocumentRequirement @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  criteria      CoopCriteria        @relation(fields: [major], references: [major], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([requirementId, major])
+  @@index([major])
+}
+
+model CoopTeacherMajor {
+  teacherId Int
+  major     String
+  teacher   Teacher      @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  criteria  CoopCriteria @relation(fields: [major], references: [major], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([teacherId, major])
+  @@index([major])
+}
+
+// ==========================================
+// 5. Supporting Models (ปรับ Company นิดหน่อย)
+// ==========================================
+
+model Company {
+  id          String  @id @default(uuid())
+  name        String
+  nameEn      String?
+  address     String? @db.Text
+  addressNo   String? // เลขที่
+  moo         String? // หมู่
+  soi         String? // ซอย
+  road        String? // ถนน
+  subDistrict String? // ตำบล/แขวง
+  district    String? // อำเภอ/เขต
+  province    String? // จังหวัด
+  zipcode     String? // รหัสไปรษณีย์
+  fax         String? // โทรสาร
+  phone       String?
+  email       String?
+  website     String?
+  pastYears   String?
+
+  // เพิ่มข้อมูลผู้ติดต่อเพื่อนำไป Gen ลง PDF (เรียน คุณ...)
+  contactPerson   String?
+  contactPosition String?
+
+  mentors      Mentor[]
+  contacts     CompanyContact[]
+  studentCoops StudentCoop[]
+
+  createdById Int?
+  createdBy   User? @relation(fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Mentor {
+  id           String        @id @default(uuid())
+  firstName    String
+  lastName     String
+  department   String?
+  position     String?
+  email        String?
+  phone        String?
+  companyId    String
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  studentCoops StudentCoop[]
+  createdById  Int?
+  createdBy    User?         @relation(fields: [createdById], references: [id])
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+// ผู้ติดต่อฝั่งบริษัท (HR / ผู้ประสานงาน) — นักศึกษาเลือกตอนกรอกข้อมูลบริษัท ใช้เป็นผู้รับหนังสือ ("เรียน …")
+// พี่เลี้ยง (Mentor) แยกกัน — กรอกในแบบฟอร์ม T002 ข้อ 3
+model CompanyContact {
+  id           String        @id @default(uuid())
+  firstName    String
+  lastName     String        @default("")
+  position     String?
+  department   String? // ทีม/แผนก — บริษัทใหญ่มี HR แยกตามทีม
+  email        String?
+  phone        String?
+  companyId    String
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  studentCoops StudentCoop[] @relation("CoopContacts")
+  createdById  Int?
+  createdBy    User?         @relation("ContactCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model Teacher {
+  id                      Int                      @id @default(autoincrement())
+  prefix                  String?
+  firstName               String
+  lastName                String
+  email                   String                   @unique
+  phone                   String?
+  faculty                 String?
+  major                   String?
+  isCoopTeacher           Boolean                  @default(false)
+  userId                  Int                      @unique
+  user                    User                     @relation(fields: [userId], references: [id])
+  visits                  Visit[]
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  supervisionAppointments SupervisionAppointment[]
+  coSupervisions          SupervisionCoTeacher[]
+  coopMajors              CoopTeacherMajor[]
+  generalAdvisees         Student[]                @relation("GeneralAdvisor")
+  coopAdvisees            Student[]                @relation("CoopAdvisor")
+}
+
+model StaffProfile {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firstName String
+  lastName  String
+  phone     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Visit {
+  id        Int      @id @default(autoincrement())
+  date      DateTime
+  time      String?
+  location  String?
+  note      String?
+  status    String   @default("scheduled")
+  studentId Int
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  teacherId Int
+  teacher   Teacher  @relation(fields: [teacherId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model Document {
+  id           Int       @id @default(autoincrement())
+  studentId    Int
+  student      Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  name         String
+  path         String
+  rejectReason String?
+  type         String? // เช่น "T000", "PLACEMENT_LETTER", "OTHER"
+  status       DocStatus @default(WAITING)
+  uploadedAt   DateTime  @default(now())
+}
+
+model DocumentRequirement {
+  id          Int                        @id @default(autoincrement())
+  docKey      String                     @unique // เช่น "CP-T000", "CP-TRANSCRIPT"
+  title       String // เช่น "ใบสมัครงานสหกิจศึกษา (T000)"
+  description String? // คำอธิบายเพิ่มเติม (ถ้ามี)
+  isRequired  Boolean                    @default(true) // บังคับอัปโหลดหรือไม่
+  isActive    Boolean                    @default(true) // เปิด/ปิด การใช้งาน
+  // หลักสูตรที่ใช้หัวข้อนี้: ไม่มีแถว excluded=false = ทุกหลักสูตร · excluded=true = หลักสูตรนั้นไม่ใช้หัวข้อกลางนี้
+  majorRules  DocumentRequirementMajor[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model StudentEmail {
+  id        Int     @id @default(autoincrement())
+  email     String
+  primary   Boolean @default(false)
+  studentId Int
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model Announcement {
+  id           String    @id @default(uuid())
+  title        String
+  body         String?   @db.Text
+  date         DateTime
+  year         String
+  linkUrl      String?
+  targetMajors Json      @default("[]")
+  files        AnnFile[]
+  pinned       Boolean   @default(false) // ปักหมุดไว้บนสุดของห้อง
+  authorId     Int? // ผู้โพสต์ (User.id) — ประกาศเก่าไม่มี
+  publishAt    DateTime? // ตั้งเวลาเผยแพร่ — null = เผยแพร่ทันที
+  notifiedAt   DateTime? // ส่งแจ้งเตือนนักศึกษาแล้ว — กันส่งซ้ำ (งานตั้งเวลาเช็กทุกนาที)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @default(now()) @updatedAt
+
+  @@index([year])
+}
+
+model AnnFile {
+  id             String       @id @default(uuid())
+  announcementId String
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  name           String
+  mime           String
+  path           String
+}
+
+model SystemAsset {
+  key       String   @id // ตัวระบุ เช่น 'KRUT', 'SIGNATURE', 'PROJECT_DETAILS', 'ACCEPTANCE_FORM'
+  label     String // ชื่อแสดงผล เช่น 'ตราครุฑ', 'รายละเอียดโครงการ'
+  path      String // path ไฟล์บน server
+  mimeType  String? // เก็บว่าเป็น pdf หรือ png
+  updatedAt DateTime @updatedAt
+}
+
+// ==========================================
+// Enums (อัปเดตใหม่ตาม Diagram เป๊ะๆ)
+// ==========================================
+
+enum CoopStatus {
+  // --- Zone 1: อาจารย์ตรวจสอบ ---
+  NOT_SUBMITTED // 0. ยังไม่ยื่นสหกิจ
+  APPLYING // 1. นศ. ยื่นสหกิจ (รออาจารย์ตรวจสอบคุณสมบัติ)
+  PENDING_GRADE // 1.1 รอพิจารณาเกรด (เกรดยังไม่ออก — ผู้ตรวจพักคำร้องไว้ ค่อยกดผ่าน/ไม่ผ่านทีหลัง)
+  QUALIFICATION_FAILED // 2. ไม่ผ่าน (อาจารย์ปฏิเสธ -> กลับไปแก้คุณสมบัติไม่ได้แล้ว ต้องคุยนอกรอบ)
+  APPLICATION_EDITS_REQUIRED // 2. แก้ไขคุณสมบัติ (อาจารย์สั่งแก้ -> นศ. กลับไปแก้ -> ส่งใหม่)
+  QUALIFIED // 3. เป็นนักศึกษาสหกิจ (ผ่านเกณฑ์อาจารย์)
+
+  // --- Zone 2: เจ้าหน้าที่ตรวจเอกสารสมัคร (CP-T000) ---
+  WAITING_FOR_STAFF_CHECK // 4. นศ. ยื่น KKU CP-T000 (รอเจ้าหน้าที่ตรวจ)
+  EDITS_REQUIRED // 5. แก้เอกสาร (เจ้าหน้าที่สั่งแก้ -> นศ. กลับไปแก้ -> ส่งใหม่)
+  DOCS_APPROVED // 6. เอกสารผ่าน (เจ้าหน้าที่อนุมัติเอกสาร)
+  REQ_LETTER_ISSUED // 6. ออกเอกสารยื่นสหกิจ (ผ่าน) -> นศ. โหลดไปยื่นบริษัท
+
+  // --- Zone 3: ตอบรับ & ส่งตัว ---
+  WAITING_FOR_PLACEMENT_LETTER // 7. ยื่นใบตอบรับจากบริษัท 
+  WAITING_FOR_STAFF_CHECK_LETTER // 7. รอเจ้าหน้าที่ตรวจหนังสือส่งตัว
+  ACCEPTANCE_CHECKED // 7. หนังสือส่งตัวผ่าน (รอเจ้าหน้าที่อนุมัติหนังสือส่งตัว)
+  PLACEMENT_LETTER_ISSUED // 8. ออกหนังสือรับรองการฝึกงานออกให้แล้ว
+
+  // --- Zone 4: ปฏิบัติงาน ---
+  INTERNSHIP_STARTED // 9. เริ่มออกฝึกสหกิจ
+
+  T002_SUBMITTED
+  T002_EDITS_REQUIRED
+  T003_SUBMITTED
+  T003_EDITS_REQUIRED
+  T003_APPROVED
+}
+
+model CoopT002Form {
+  id        Int     @id @default(autoincrement())
+  studentId Int     @unique
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  companyNameTh String?
+  companyNameEn String?
+  addressNo     String?
+  moo           String?
+  soi           String?
+  road          String?
+  subDistrict   String?
+  district      String?
+  province      String?
+  zipcode       String?
+  companyPhone  String?
+  companyFax    String?
+  companyEmail  String?
+
+  managerName     String?
+  managerPosition String?
+  managerPhone    String?
+  managerFax      String?
+  managerEmail    String?
+
+  coordinatorType String?
+  coordName       String?
+  coordPosition   String?
+  coordDept       String?
+  coordPhone      String?
+  coordFax        String?
+  coordEmail      String?
+
+  supervisorName     String?
+  supervisorPosition String?
+  supervisorDept     String?
+  supervisorPhone    String?
+  supervisorFax      String?
+  supervisorEmail    String?
+  // พี่เลี้ยงคนที่ 2 เป็นต้นไป — JSON array ของ { name, position, dept, phone, fax, email } (คนแรกอยู่ในช่องด้านบน)
+  extraSupervisors   String? @db.Text
+
+  jobPosition    String?
+  jobDescription String? @db.Text
+
+  // ที่พักระหว่างฝึก — แยกช่อง (accommodationAddress = ข้อความรวมที่ระบบประกอบให้)
+  accommodationAddress String? @db.Text
+  accomAddrNo          String?
+  accomMoo             String?
+  accomSoi             String?
+  accomRoad            String?
+  accomSubDistrict     String?
+  accomDistrict        String?
+  accomProvince        String?
+  accomZipcode         String?
+  accommodationPhone   String?
+
+  emergencyName    String?
+  // ที่อยู่กรณีฉุกเฉิน — แยกช่อง (emergencyAddress = ข้อความรวม)
+  emergencyAddress String? @db.Text
+  emerAddrNo       String?
+  emerMoo          String?
+  emerSoi          String?
+  emerRoad         String?
+  emerSubDistrict  String?
+  emerDistrict     String?
+  emerProvince     String?
+  emerZipcode      String?
+  emergencyPhone   String?
+  emergencyFax     String?
+  emergencyEmail   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model CoopT003Form {
+  id        Int     @id @default(autoincrement())
+  studentId Int     @unique
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  reportTitleTh    String? @db.Text
+  reportTitleEn    String? @db.Text
+  objectives       String? @db.Text
+  expectedOutcomes String? @db.Text
+  significance     String? @db.Text
+  references       String? @db.Text
+  methodology      String? @db.Text
+  scope            String? @db.Text
+  otherSuggestions String? @db.Text
+
+  // เก็บแผนงาน 16 สัปดาห์เป็น JSON Array ไปเลย จะได้ยืดหยุ่น
+  workPlan Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum Role {
+  student
+  teacher
+  staff
+}
+
+enum Prefix {
+  MR
+  MS
+}
+
+enum StudyProgram {
+  normal
+  special
+}
+
+enum DocStatus {
+  WAITING
+  PENDING
+  APPROVED
+  REJECTED
+  EDITS_REQUIRED
+}
+
+enum SupervisionStatus {
+  PENDING_TEACHER // 1. นศ. เสนอวันแล้ว รออาจารย์เลือก
+  TEACHER_REJECTED // 2. อาจารย์ไม่ว่าง ให้ นศ. เลือกใหม่
+  DATE_CONFIRMED // 3. อาจารย์เลือกวันแล้ว รอ จนท. ออกหนังสือ
+  LETTER_UPLOADED // 4. จนท. อัปโหลดหนังสือที่คณบดีเซ็นแล้ว
+  COMPLETED // 5. นิเทศเสร็จสิ้น
+}
+
+enum SupervisionType {
+  ONLINE
+  ONSITE
+}
+
+model SupervisionAppointment {
+  id            Int     @id @default(autoincrement())
+  studentId     Int     @unique // 1 นศ. ต่อ 1 การนัดหมาย
+  teacherId     Int // อาจารย์ผู้นิเทศ
+  coTeacherName String? @db.Text
+  // นศ. เสนอมาเป็น Array ของวันที่และเวลา (เก็บเป็น JSON string เช่น ["2026-04-10T10:00", "2026-04-11T13:00"])
+  proposedDates String  @db.Text
+
+  supervisionType SupervisionType // ออนไลน์ หรือ ออนไซต์
+
+  // อาจารย์ตอบกลับ
+  confirmedDate    DateTime? // วันที่อาจารย์เลือก (ถ้ามี)
+  // เวลาสิ้นสุดของคิวนิเทศ (มาจากช่วงเวลาที่นักศึกษาเสนอ เช่น 10:00-12:00) — ใช้กันเวลานิเทศทับกันของอาจารย์คนเดียวกัน
+  confirmedEndDate DateTime?
+  rejectReason     String?   @db.Text // เหตุผลที่ให้ นศ. เลือกใหม่
+
+  status SupervisionStatus @default(PENDING_TEACHER)
+
+  // ไฟล์หนังสือขอความอนุเคราะห์นิเทศ (ที่คณบดีเซ็นแล้ว)
+  officialLetterPath String?
+  letterDocNumber    String? // เลขที่หนังสือขอนิเทศ เช่น "660301.26.6.2/1234" — ห้ามซ้ำข้ามฉบับ (ตรวจใน controller) · หนังสือรวมของกลุ่มนัด (groupId) ใช้เลขเดียวกัน
+  letterDocDate      DateTime?
+  // รอลงนาม (ป้ายสำหรับเจ้าหน้าที่) — ตั้งตอนดาวน์โหลดร่าง ล้างตอนอัปโหลดฉบับลงนาม · เลขที่/วันที่ร่างใช้เติมตอนกลับมาอัปโหลด
+  letterPendingAt    DateTime?
+  letterDraftNumber  String?
+  letterDraftDate    DateTime?
+  onlineLink         String?   @db.Text
+  groupId            String? // UUID เชื่อม appointment ที่นัดพร้อมกัน (null = นัดเดี่ยว)
+  evalSentAt         DateTime? // ส่งลิงก์แบบประเมินการนิเทศให้อาจารย์ผู้นิเทศแล้วเมื่อไร (null = ยังไม่ส่ง)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  student    Student                @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  teacher    Teacher                @relation(fields: [teacherId], references: [id])
+  // อาจารย์นิเทศร่วม (ตัวจริง) — coTeacherName ข้างบนเก็บไว้เป็นชื่อสำหรับแสดงผล/หนังสือ
+  coTeachers SupervisionCoTeacher[]
+  @@index([letterDocNumber]) // ตรวจเลขที่ซ้ำ (หนังสือรวมของกลุ่มใช้เลขเดียวกัน)
+}
+
+model SupervisionCoTeacher {
+  appointmentId  Int
+  teacherId      Int
+  // วันที่อาจารย์ร่วมว่าง (JSON array ของวันที่ "YYYY-MM-DD" จากวันที่นักศึกษาเสนอ) — null = ยังไม่ตอบ
+  // นักศึกษาเสนอวันใหม่ → ล้างทิ้ง ให้ตอบใหม่
+  availableDates String?   @db.Text
+  respondedAt    DateTime?
+  appointment   SupervisionAppointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  teacher       Teacher                @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@id([appointmentId, teacherId])
+  @@index([teacherId])
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  message   String
+  link      String
+  isRead    Boolean  @default(false)
+  relatedId String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead])
+}
+
+// บันทึกการใช้งาน — ใครทำอะไรกับระบบ (ทุก request ที่เปลี่ยนข้อมูล + การเข้าสู่ระบบ)
+// ไม่ผูก relation กับ User เพื่อให้ log ยังอยู่ครบแม้ผู้ใช้ถูกลบ (เก็บชื่อไว้เป็นสำเนาใน actorName)
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  userId     Int? // null = ยังไม่ได้ล็อกอิน เช่น พยายามเข้าสู่ระบบแล้วไม่ผ่าน
+  role       String?  @db.VarChar(20)
+  actorName  String?  @db.VarChar(200) // ชื่อผู้ทำ ณ เวลานั้น
+  action     String   @db.VarChar(200) // ชื่อการกระทำภาษาไทย
+  method     String   @db.VarChar(10)
+  path       String   @db.VarChar(300)
+  targetType String?  @db.VarChar(50) // นักศึกษา / นัดนิเทศ / บริษัท ...
+  targetId   String?  @db.VarChar(50)
+  targetName String?  @db.VarChar(200) // ชื่อเป้าหมายที่คนอ่านออก เช่น "6430212186 นายดำ แดง" (ให้ใคร)
+  statusCode Int
+  ip         String?  @db.VarChar(64)
+  detail     String?  @db.Text // ข้อมูลที่ส่งมาแบบย่อ (ตัดรหัสผ่าน/โทเคน/ไฟล์ออก)
+
+  @@index([createdAt])
+  @@index([userId])
+  @@index([action])
+}
+
+// เรื่องที่ผู้ใช้แจ้งเข้ามาจากปุ่ม "แจ้งปัญหา" — เก็บบริบทตอนแจ้งไว้ด้วย จะได้ตามเรื่องได้
+model Feedback {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        String    @db.VarChar(20)
+  kind        String    @db.VarChar(20) // BUG = บัค · SUGGEST = ข้อเสนอแนะ
+  message     String    @db.Text
+  pagePath    String?   @db.VarChar(300) // หน้าที่เปิดอยู่ตอนแจ้ง
+  contextNote String?   @db.VarChar(300) // สถานะสหกิจ/ข้อมูลประกอบ ณ เวลานั้น
+  userAgent   String?   @db.VarChar(300)
+  imagePath   String?   @db.VarChar(300) // ภาพหน้าจอที่แนบมา (ไม่บังคับ)
+  status      String    @default("NEW") @db.VarChar(20) // NEW | IN_PROGRESS | RESOLVED
+  staffReply  String?   @db.Text
+  handledById Int? // ไม่ผูก relation เพราะบัญชีอาจถูกลบ — เก็บชื่อไว้ด้วย
+  handledName String?   @db.VarChar(200)
+  handledAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([userId])
+}
+
+// ล็อกเลขที่หนังสือราชการระหว่างออกหนังสือ — 1 แถวต่อ (ประเภท, เลขที่)
+// ทุก transaction ที่ออกหนังสือ/บันทึกร่างล็อกแถวนี้ก่อน (INSERT … ON DUPLICATE KEY UPDATE) → คำขอเลขเดียวกันที่มาพร้อมกันต้องรอคิว
+// แล้วตรวจซ้ำกับข้อมูลล่าสุด (แทน unique ที่เลิกไปเพราะหนังสือรวมใช้เลขเดียวกันหลายคน)
+model DocNumberLock {
+  kind      String // REQ | PLACE | SUPERVISION
+  number    String
+  createdAt DateTime @default(now())
+
+  @@id([kind, number])
+}

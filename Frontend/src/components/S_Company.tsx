@@ -1,0 +1,579 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// Frontend/src/components/S_Company.tsx
+import { LoadingBlock } from "./Spinner";
+import React, { useEffect, useState, useMemo, useRef } from "react";
+import { apiFetch } from "../utils/apiFetch";
+import { applyAddressChange } from "../utils/addressAutofill";
+import LoadMoreFooter from "./LoadMoreFooter";
+import { useLoadMore } from "../utils/useLoadMore";
+import { notify, askConfirm } from "../utils/notify";
+import ContactForm from "./ContactForm";
+import { contactName, type CompanyContact } from "../utils/contacts";
+import Modal from "./Modal";
+import { TABLE_TH, TABLE_TD, TABLE_HEADER_ROW } from "../utils/tableStyles";
+
+interface MentorRecord {
+    id: string;
+    firstName: string;
+    lastName: string;
+    department: string;
+    position: string;
+    email: string;
+    phone?: string;
+}
+
+interface CompanyRecord {
+    id: string;
+    name: string; // ชื่อบริษัท (ไทย)
+    nameEn?: string; // ชื่อบริษัท (อังกฤษ)
+
+    // ที่อยู่แบบละเอียด
+    address?: string;
+    addressNo?: string;
+    moo?: string;
+    soi?: string;
+    road?: string;
+    subDistrict?: string;
+    district?: string;
+    province?: string;
+    zipcode?: string;
+
+    email: string;
+    phone: string;
+    fax?: string;
+
+    website?: string;
+    pastYears: string;
+    contactPosition?: string;
+    contactPerson?: string;
+    createdById: number;
+    mentors: MentorRecord[];
+    contacts?: CompanyContact[]; // ผู้ติดต่อ (HR)
+}
+
+export default function Company({ profile }: { profile: any }) {
+    const userId = profile?.userId || profile?.id || Number(localStorage.getItem("coop.userId") || 0);
+    const token = localStorage.getItem("coop.token");
+
+    const [items, setItems] = useState<CompanyRecord[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [q, setQ] = useState("");
+
+    const [showAdd, setShowAdd] = useState(false);
+    const [showEdit, setShowEdit] = useState(false);
+    const [viewCompany, setViewCompany] = useState<CompanyRecord | null>(null);
+
+    // ฟอร์มผู้ติดต่อ: null = ปิด · "new" = เพิ่มใหม่ · object = แก้ไขคนนั้น
+    const [contactModal, setContactModal] = useState<CompanyContact | "new" | null>(null);
+    const [justCreatedCompany, setJustCreatedCompany] = useState<CompanyRecord | null>(null);
+
+    const [form, setForm] = useState<any>(emptyCompany());
+
+    // 🟢 เพิ่ม State สำหรับเก็บปีการศึกษาที่ดึงจาก Backend
+    const [coopPeriods, setCoopPeriods] = useState<any[]>([]);
+
+    useEffect(() => {
+        if (!token) return;
+        // 1. ดึงข้อมูลบริษัท
+        apiFetch("/api/companies")
+            .then(res => res.json())
+            .then(data => setItems(Array.isArray(data) ? data : (data?.data ?? [])))
+            .catch(err => console.error(err))
+            .finally(() => setLoading(false));
+
+        // 🟢 2. ดึงข้อมูลเทอม/ปีการศึกษา
+        const fetchPeriods = async () => {
+            try {
+                const res = await apiFetch("/api/students/coop-periods");
+                const data = await res.json();
+                if (data.ok && data.periods) {
+                    setCoopPeriods(data.periods);
+                }
+            } catch (err) {
+                console.error("Failed to fetch periods:", err);
+            }
+        };
+
+        fetchPeriods();
+    }, [token]);
+
+    const filtered = useMemo(() => {
+        return items.filter(c =>
+            `${c.name} ${c.nameEn} ${c.province} ${c.email} ${c.pastYears} ${c.addressNo || ''}`.toLowerCase().includes(q.toLowerCase())
+        );
+    }, [items, q]);
+
+    // แสดงทีละ 30 แห่ง เลื่อนถึงท้ายตารางแล้วแสดงเพิ่ม แทนโหลดทั้งหมดในตารางเดียว
+    const { shown: shownItems, hasMore, sentinelRef, showMore, total } = useLoadMore(filtered, q);
+
+    /* ---------------- Company Functions ---------------- */
+    async function saveAdd(e: React.FormEvent) {
+        e.preventDefault();
+        if (!token) return notify.warning("กรุณาเข้าสู่ระบบ");
+
+        try {
+            if (form.id) {
+                // existing company selected via autocomplete → update it
+                const res = await apiFetch(`/api/companies/${form.id}`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(form),
+                });
+                const data = await res.json();
+                if (!data.ok) return notify.error(data.message || "แก้ไขข้อมูลบริษัทไม่สำเร็จ");
+                setItems(prev => prev.map(c => c.id === form.id ? data.company : c));
+                setShowAdd(false);
+                setForm(emptyCompany());
+                setJustCreatedCompany(data.company);
+            } else {
+                const res = await apiFetch("/api/companies", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ...form, createdBy: userId }),
+                });
+                const data = await res.json();
+                if (!data.ok) return notify.error(data.message || "บันทึกบริษัทไม่สำเร็จ");
+                setItems(prev => [...prev, data.company]);
+                setShowAdd(false);
+                setForm(emptyCompany());
+                setJustCreatedCompany(data.company);
+            }
+        } catch (err) { console.error(err); notify.error("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"); }
+    }
+
+    async function saveEdit(e: React.FormEvent) {
+        e.preventDefault();
+        if (!token || !form.id) return notify.warning("กรุณาเข้าสู่ระบบ");
+
+        try {
+            const res = await apiFetch(`/api/companies/${form.id}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(form),
+            });
+            const data = await res.json();
+            if (!data.ok) return notify.error(data.message || "แก้ไขข้อมูลบริษัทไม่สำเร็จ");
+
+            setItems(prev => prev.map(c => c.id === form.id ? data.company : c));
+            setShowEdit(false);
+        } catch (err) { console.error(err); notify.error("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"); }
+    }
+
+    async function removeCompany(id: string) {
+        // ใครก็ลบได้ — ถ้ามีนักศึกษาคนอื่นเลือกบริษัทนี้อยู่ ระบบจะไม่ให้ลบ (ให้กดแก้ไขแทน)
+        if (!(await askConfirm("ลบบริษัทนี้หรือไม่? (ผู้ติดต่อและพี่เลี้ยงของบริษัทนี้จะถูกลบด้วย)", { confirmLabel: "ลบบริษัท", danger: true }))) return;
+        if (!token) return notify.warning("กรุณาเข้าสู่ระบบ");
+
+        try {
+            const res = await apiFetch(`/api/companies/${id}`, { method: "DELETE" });
+            const data = await res.json();
+            if (!data.ok) return notify.error(data.message);
+
+            setItems(prev => prev.filter(c => c.id !== id));
+            if (viewCompany?.id === id) setViewCompany(null);
+        } catch (err) { console.error(err); notify.error("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"); }
+    }
+
+    /* ---------------- ผู้ติดต่อ (HR) ---------------- */
+    // อัปเดตรายการผู้ติดต่อของบริษัทที่เปิดดูอยู่ ทั้งในหน้าต่างและในรายการบริษัท
+    function patchContacts(companyId: string, update: (list: CompanyContact[]) => CompanyContact[]) {
+        setViewCompany(prev => prev && prev.id === companyId ? { ...prev, contacts: update(prev.contacts || []) } : prev);
+        setItems(prev => prev.map(c => c.id === companyId ? { ...c, contacts: update(c.contacts || []) } : c));
+    }
+
+    function onContactSaved(saved: CompanyContact) {
+        if (!viewCompany) return;
+        patchContacts(viewCompany.id, list => list.some(c => c.id === saved.id) ? list.map(c => c.id === saved.id ? saved : c) : [...list, saved]);
+        setContactModal(null);
+    }
+
+    async function removeContact(contact: CompanyContact) {
+        if (!(await askConfirm(`ลบผู้ติดต่อ "${contactName(contact)}"? นักศึกษาที่เลือกคนนี้ไว้จะต้องเลือกใหม่`, { confirmLabel: "ลบผู้ติดต่อ", danger: true }))) return;
+        try {
+            const res = await apiFetch(`/api/companies/contacts/${contact.id}`, { method: "DELETE" });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) return notify.error(data.message || "ลบผู้ติดต่อไม่สำเร็จ");
+            if (viewCompany) patchContacts(viewCompany.id, list => list.filter(c => c.id !== contact.id));
+            notify.success("ลบผู้ติดต่อแล้ว");
+        } catch { notify.error("ลบผู้ติดต่อไม่สำเร็จ: เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"); }
+    }
+
+    /* ---------------- UI ---------------- */
+    if (loading) return <LoadingBlock text="กำลังโหลดข้อมูล…" style={{ padding: 40, textAlign: 'center', color: '#64748b' }} />;
+
+    return (
+        <div className="page" style={{ padding: 4, margin: 28, marginLeft: 65 }}>
+            <section className="card" style={{ padding: 24, marginBottom: 28 }}>
+                <h2 style={{ margin: 0 }}>🏢 ทำเนียบสถานประกอบการ</h2>
+                <div style={{ display: "flex", gap: 10, marginTop: 16, flexWrap: "wrap" }}>
+                    <input className="input" placeholder="ค้นหา: ชื่อ / จังหวัด / อีเมล / ปี / เลขที่" value={q} onChange={e => setQ(e.target.value)} style={{ width: 320, maxWidth: "100%" }} />
+                    <button className="btn" onClick={() => { setForm(emptyCompany()); setShowAdd(true); }}>+ เพิ่มบริษัทใหม่</button>
+                </div>
+            </section>
+
+            <section className="card" style={{ padding: 24 }}>
+                <table className="responsive-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead>
+                        <tr style={TABLE_HEADER_ROW}>
+                            <th style={TABLE_TH}>ชื่อบริษัท</th>
+                            <th style={TABLE_TH}>จังหวัด</th>
+                            <th style={TABLE_TH}>อีเมล</th>
+                            <th style={TABLE_TH}>เบอร์โทร</th>
+                            <th style={TABLE_TH}>ปีแรกที่รับ</th>
+                            <th style={{ ...TABLE_TH, textAlign: "right" }}>จัดการ</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {filtered.length === 0 ?
+                            <tr><td colSpan={6} style={{ textAlign: "center", padding: 16, color: "#6b7280" }}>— ไม่มีข้อมูล —</td></tr>
+                            : shownItems.map((c, idx) =>
+                                <tr key={c.id} className={idx % 2 ? "row-odd" : "row-even"}>
+                                    <td style={{ ...TABLE_TD, fontWeight: 600, color: '#1e293b' }} data-label="ชื่อบริษัท">{c.name}</td>
+                                    <td style={TABLE_TD} data-label="จังหวัด">{c.province || "-"}</td>
+                                    <td style={TABLE_TD} data-label="อีเมล">{c.email || "-"}</td>
+                                    <td style={TABLE_TD} data-label="เบอร์โทร">{c.phone || "-"}</td>
+                                    <td style={TABLE_TD} data-label="ปีแรกที่รับ">{c.pastYears || "-"}</td>
+                                    <td style={{ ...TABLE_TD, textAlign: "right" }}>
+                                        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                                            <button className="btn-secondary small" onClick={() => setViewCompany(c)}>ดูรายละเอียด</button>
+                                            <button className="btn-secondary small" onClick={() => { setForm(c); setShowEdit(true); }}>✏️ แก้ไข</button>
+                                            <button className="btn-danger-outline small" onClick={() => removeCompany(c.id)}>🗑️ ลบ</button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            )}
+                    </tbody>
+                </table>
+            </section>
+
+            <LoadMoreFooter shownCount={shownItems.length} total={total} hasMore={hasMore} onShowMore={showMore} sentinelRef={sentinelRef} itemLabel="แห่ง" />
+
+            {/* Modals */}
+            {showAdd && <Modal title="✨ เพิ่มบริษัทสถานประกอบการใหม่" onClose={() => setShowAdd(false)} maxWidth={850}>
+                {/* 🟢 ส่ง coopPeriods ไปให้ Component ลูก */}
+                <CompanyForm form={form} setForm={setForm} onSubmit={saveAdd} coopPeriods={coopPeriods} />
+            </Modal>}
+            {showEdit && <Modal title="✏️ แก้ไขข้อมูลบริษัท" onClose={() => setShowEdit(false)} maxWidth={850}>
+                <CompanyForm form={form} setForm={setForm} onSubmit={saveEdit} coopPeriods={coopPeriods} />
+            </Modal>}
+
+            {viewCompany && <Modal title="🏢 รายละเอียดสถานประกอบการ" onClose={() => setViewCompany(null)} maxWidth={850}>
+                <div className="detail-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, fontSize: 14 }}>
+                    <div><b>ชื่อ (ไทย):</b> {viewCompany.name}</div>
+                    <div><b>ชื่อ (อังกฤษ):</b> {viewCompany.nameEn || "-"}</div>
+
+                    <div style={{ gridColumn: '1 / -1', background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontWeight: 'bold', marginBottom: 4, color: '#334155' }}>ที่อยู่:</div>
+                        {viewCompany.addressNo ? (
+                            <span>
+                                เลขที่ {viewCompany.addressNo} ม.{viewCompany.moo || "-"} ซ.{viewCompany.soi || "-"} ถ.{viewCompany.road || "-"} <br />
+                                ต.{viewCompany.subDistrict || "-"} อ.{viewCompany.district || "-"} จ.{viewCompany.province || "-"} {viewCompany.zipcode || ""}
+                            </span>
+                        ) : (
+                            <span>{viewCompany.address || "-"}</span>
+                        )}
+                    </div>
+
+                    <div><b>อีเมล:</b> {viewCompany.email || "-"}</div>
+                    <div><b>เว็บไซต์:</b> {viewCompany.website || "-"}</div>
+                    <div><b>โทรศัพท์:</b> {viewCompany.phone || "-"}</div>
+                    <div><b>โทรสาร (Fax):</b> {viewCompany.fax || "-"}</div>
+
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 20, marginBottom: 10 }}>
+                    <h4 style={{ margin: 0 }}>📇 ผู้ติดต่อ (HR)</h4>
+                    <button className="btn" onClick={() => setContactModal("new")}>+ เพิ่มผู้ติดต่อ</button>
+                </div>
+                {(viewCompany.contacts || []).length === 0 ? <p style={{ color: "#b45309", fontSize: 13 }}>ยังไม่มีผู้ติดต่อ — นักศึกษาต้องเลือกผู้ติดต่ออย่างน้อย 1 คนก่อนยื่นคำร้อง</p> :
+                    <table className="responsive-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                        <thead>
+                            <tr style={TABLE_HEADER_ROW}>
+                                <th style={TABLE_TH}>ชื่อ-นามสกุล</th>
+                                <th style={TABLE_TH}>ตำแหน่ง / ทีม</th>
+                                <th style={TABLE_TH}>ติดต่อ</th>
+                                <th style={{ ...TABLE_TH, textAlign: "center" }}>จัดการ</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {(viewCompany.contacts || []).map(c =>
+                                <tr key={c.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                    <td style={TABLE_TD} data-label="ชื่อ-นามสกุล">{contactName(c)}</td>
+                                    <td style={TABLE_TD} data-label="ตำแหน่ง / ทีม">{c.position || "-"} <br /><span style={{ color: '#64748b', fontSize: 12 }}>{c.department}</span></td>
+                                    <td style={TABLE_TD} data-label="ติดต่อ">{c.phone || "-"} <br /><span style={{ color: '#64748b', fontSize: 12 }}>{c.email}</span></td>
+                                    <td style={{ ...TABLE_TD, textAlign: "center" }}>
+                                        <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+                                            <button className="btn-secondary small" onClick={() => setContactModal(c)}>✏️ แก้ไข</button>
+                                            <button className="btn-danger-outline small" onClick={() => removeContact(c)}>🗑️ ลบ</button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                }
+
+                {/* พี่เลี้ยง — แสดงอย่างเดียว นักศึกษากรอกในแบบฟอร์ม T002 ข้อ 3 */}
+                <h4 style={{ margin: "20px 0 6px" }}>👥 พี่เลี้ยง</h4>
+                <p style={{ color: "#64748b", fontSize: 12, margin: "0 0 8px" }}>พี่เลี้ยงกรอกในแบบฟอร์ม T002 ข้อ 3 (ระบบบันทึกให้เมื่อส่ง T002)</p>
+                {(viewCompany.mentors || []).length === 0 ? <p style={{ color: "#6b7280", fontSize: 13 }}>ยังไม่มีข้อมูลพี่เลี้ยงในระบบ</p> :
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: '#334155' }}>
+                        {(viewCompany.mentors || []).map(m => (
+                            <li key={m.id}>{m.firstName} {m.lastName}{m.position ? ` · ${m.position}` : ""}{m.phone ? ` · ${m.phone}` : ""}</li>
+                        ))}
+                    </ul>
+                }
+            </Modal>}
+
+            {contactModal && viewCompany && <Modal title={contactModal === "new" ? `เพิ่มผู้ติดต่อของ ${viewCompany.name}` : "แก้ไขผู้ติดต่อ"} onClose={() => setContactModal(null)}>
+                <ContactForm
+                    companyId={viewCompany.id}
+                    contact={contactModal === "new" ? null : contactModal}
+                    onSaved={onContactSaved}
+                    onCancel={() => setContactModal(null)}
+                />
+            </Modal>}
+
+            {justCreatedCompany && <Modal title="✅ เพิ่มบริษัทสำเร็จ" onClose={() => setJustCreatedCompany(null)}>
+                <p style={{ fontSize: 14, color: '#475569' }}>
+                    เพิ่มบริษัท <b>{justCreatedCompany.name}</b> สำเร็จ! ต้องการเพิ่มผู้ติดต่อ (HR) ตอนนี้เลยหรือไม่? (ต้องมีผู้ติดต่อก่อนยื่นคำร้อง)
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
+                    <button className="btn-secondary" onClick={() => setJustCreatedCompany(null)}>
+                        ข้ามไปก่อน
+                    </button>
+                    <button
+                        className="btn"
+                        onClick={() => {
+                            setViewCompany(justCreatedCompany);
+                            setContactModal("new");
+                            setJustCreatedCompany(null);
+                        }}
+                    >
+                        เพิ่มผู้ติดต่อเลย
+                    </button>
+                </div>
+            </Modal>}
+
+            <style>{`
+                .row-even { background:#ffffff; }
+                .row-odd { background:#f8fafc; }
+            `}</style>
+        </div>
+    );
+}
+
+// ค่าเริ่มต้นแบบฟอร์ม
+function emptyCompany() {
+    return {
+        name: "", nameEn: "",
+        addressNo: "", moo: "", soi: "", road: "", subDistrict: "", district: "", province: "", zipcode: "",
+        email: "", phone: "", fax: "", website: "", pastYears: "", contactPerson: "", contactPosition: "", mentors: []
+    }
+}
+
+// Autocomplete สำหรับชื่อบริษัท
+function CompanyNameSearch({ value, onChange, onSelect, onClear }: {
+    value: string;
+    onChange: (v: string) => void;
+    onSelect: (company: any) => void;
+    onClear: () => void;
+}) {
+    const [suggestions, setSuggestions] = useState<any[]>([]);
+    const [open, setOpen] = useState(false);
+    const [selected, setSelected] = useState<any>(null);
+    const [noResult, setNoResult] = useState(false);
+    const wrapRef = useRef<HTMLDivElement>(null);
+    const token = localStorage.getItem("coop.token");
+
+    useEffect(() => {
+        if (selected) return;
+        const t = setTimeout(async () => {
+            if (!value || value.length < 2) { setSuggestions([]); setOpen(false); return; }
+            try {
+                const res = await fetch(`/api/companies/search?q=${encodeURIComponent(value)}`, {
+                    headers: { Authorization: `Bearer ${token}` },
+                });
+                const data = await res.json();
+                const results = data.data || [];
+                setSuggestions(results);
+                setOpen(results.length > 0);
+                setNoResult(results.length === 0);
+            } catch { setSuggestions([]); }
+        }, 300);
+        return () => clearTimeout(t);
+    }, [value, selected]);
+
+    useEffect(() => {
+        const handler = (e: MouseEvent) => {
+            if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+        };
+        document.addEventListener("mousedown", handler);
+        return () => document.removeEventListener("mousedown", handler);
+    }, []);
+
+    const handleSelect = (c: any) => {
+        setSelected(c);
+        setOpen(false);
+        setSuggestions([]);
+        onSelect(c);
+    };
+
+    const handleClear = () => {
+        setSelected(null);
+        onChange("");
+        setNoResult(false);
+        onClear();
+    };
+
+    return (
+        <div ref={wrapRef} style={{ position: "relative" }}>
+            {selected ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", border: "1px solid #22c55e", borderRadius: 6, background: "#f0fdf4" }}>
+                    <span style={{ fontSize: 13, flex: 1, color: "#15803d" }}>✅ {selected.name}</span>
+                    <button type="button" onClick={handleClear} style={{ border: "none", background: "none", color: "#ef4444", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>✕</button>
+                </div>
+            ) : (
+                <input
+                    required
+                    className="input"
+                    value={value}
+                    onChange={e => { onChange(e.target.value); setSelected(null); onClear(); }}
+                    onFocus={() => suggestions.length > 0 && setOpen(true)}
+                    placeholder="พิมพ์ชื่อบริษัทเพื่อค้นหา..."
+                />
+            )}
+            {!selected && noResult && value.length >= 2 && (
+                <div style={{ fontSize: 11, color: "#64748b", marginTop: 4, padding: "4px 8px", background: "#fafafa", borderRadius: 4, border: "1px solid #e2e8f0" }}>
+                    ไม่พบบริษัทที่ตรงกัน — กรอกข้อมูลด้านล่างเพื่อสร้างบริษัทใหม่
+                </div>
+            )}
+            {open && suggestions.length > 0 && (
+                <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 999, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.12)", marginTop: 2, maxHeight: 260, overflowY: "auto" }}>
+                    <div style={{ padding: "6px 12px", fontSize: 11, color: "#64748b", borderBottom: "1px solid #f1f5f9" }}>พบ {suggestions.length} บริษัทที่คล้ายกัน — เลือกเพื่อใช้ข้อมูลที่มีอยู่</div>
+                    {suggestions.map(c => (
+                        <div key={c.id} onMouseDown={() => handleSelect(c)} style={{ padding: "10px 14px", cursor: "pointer", borderBottom: "1px solid #f8fafc", fontSize: 13 }}
+                            onMouseEnter={e => (e.currentTarget.style.background = "#f0f9ff")}
+                            onMouseLeave={e => (e.currentTarget.style.background = "")}>
+                            <div style={{ fontWeight: 600, color: "#1e293b" }}>{c.name}</div>
+                            {c.nameEn && <div style={{ fontSize: 11, color: "#64748b" }}>{c.nameEn}</div>}
+                            {c.province && <div style={{ fontSize: 11, color: "#64748b" }}>{c.province}</div>}
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
+// 🟢 3. รับค่า coopPeriods ใน CompanyForm และดึงไปสร้าง Dropdown
+function CompanyForm({ form, setForm, onSubmit, coopPeriods }: any) {
+    const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+        setForm(applyAddressChange(form, e.target.name, e.target.value));
+    };
+
+    const handleSelectExisting = (c: any) => {
+        setForm({
+            ...form,
+            id: c.id,
+            createdById: c.createdById,
+            name: c.name || "",
+            nameEn: c.nameEn || "",
+            address: c.address || "",
+            addressNo: c.addressNo || "",
+            moo: c.moo || "",
+            soi: c.soi || "",
+            road: c.road || "",
+            subDistrict: c.subDistrict || "",
+            district: c.district || "",
+            province: c.province || "",
+            zipcode: c.zipcode || "",
+            phone: c.phone || "",
+            fax: c.fax || "",
+            email: c.email || "",
+            website: c.website || "",
+            pastYears: c.pastYears || "",
+            contactPerson: c.contactPerson || "",
+            contactPosition: c.contactPosition || "",
+        });
+    };
+
+    return (
+        <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            {/* ข้อมูลพื้นฐาน */}
+            <div>
+                <h4 style={{ margin: '0 0 10px 0', color: '#475569' }}>1. ข้อมูลทั่วไป</h4>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <div>
+                        <label style={lbl}>ชื่อบริษัท (ไทย) <span style={{ color: 'red' }}>*</span></label>
+                        <CompanyNameSearch
+                            value={form.name || ""}
+                            onChange={v => setForm({ ...form, name: v })}
+                            onSelect={handleSelectExisting}
+                            onClear={() => setForm((f: any) => ({ ...f, id: undefined, createdById: undefined }))}
+                        />
+                    </div>
+                    <div><label style={lbl}>ชื่อบริษัท (อังกฤษ)</label><input className="input" name="nameEn" value={form.nameEn || ""} onChange={handleChange} /></div>
+                </div>
+            </div>
+
+            {/* ข้อมูลที่อยู่ */}
+            <div style={{ background: '#f8fafc', padding: 15, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                <h4 style={{ margin: '0 0 10px 0', color: '#475569' }}>2. ที่อยู่สถานประกอบการ</h4>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 12 }}>
+                    <div><label style={lbl}>เลขที่ <span style={{ color: 'red' }}>*</span></label><input required className="input" name="addressNo" value={form.addressNo || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>หมู่</label><input className="input" name="moo" value={form.moo || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>ซอย</label><input className="input" name="soi" value={form.soi || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>ถนน</label><input className="input" name="road" value={form.road || ""} onChange={handleChange} /></div>
+
+                    <div><label style={lbl}>ตำบล/แขวง <span style={{ color: 'red' }}>*</span></label><input required className="input" name="subDistrict" value={form.subDistrict || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>อำเภอ/เขต <span style={{ color: 'red' }}>*</span></label><input required className="input" name="district" value={form.district || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>จังหวัด <span style={{ color: 'red' }}>*</span></label><input required className="input" name="province" value={form.province || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>รหัสไปรษณีย์ <span style={{ color: 'red' }}>*</span></label><input required className="input" name="zipcode" value={form.zipcode || ""} onChange={handleChange} /></div>
+                </div>
+            </div>
+
+            {/* ข้อมูลติดต่อ */}
+            <div>
+                <h4 style={{ margin: '0 0 10px 0', color: '#475569' }}>3. ข้อมูลการติดต่อ</h4>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+                    <div><label style={lbl}>เบอร์โทรศัพท์ <span style={{ color: 'red' }}>*</span></label><input required className="input" name="phone" value={form.phone || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>เบอร์โทรสาร (Fax)</label><input className="input" name="fax" value={form.fax || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>อีเมล</label><input className="input" type="email" name="email" value={form.email || ""} onChange={handleChange} /></div>
+
+                    <div style={{ gridColumn: "1 / span 2" }}><label style={lbl}>เว็บไซต์</label><input className="input" name="website" value={form.website || ""} onChange={handleChange} /></div>
+
+                    {/* 🟢 เปลี่ยนเป็น Dropdown เทอม/ปีการศึกษา */}
+                    <div><label style={lbl}>ปีแรกที่รับสหกิจ</label>
+                        <select className="input" name="pastYears" value={form.pastYears || ""} onChange={handleChange}>
+                            <option value="">-- เลือกเทอม/ปีการศึกษา --</option>
+                            {coopPeriods && coopPeriods.map((period: any) => (
+                                <option
+                                    key={period.id}
+                                    value={`เทอม ${period.semester}/${period.academicYear}`}
+                                >
+                                    เทอม {period.semester} / ปีการศึกษา {period.academicYear}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            {/* บุคคลติดต่อ */}
+            <div>
+                <h4 style={{ margin: '0 0 10px 0', color: '#475569' }}>4. ผู้จัดการ / ผู้ประสานงาน</h4>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <div><label style={lbl}>ชื่อ-สกุล ผู้ติดต่อ</label><input className="input" name="contactPerson" value={form.contactPerson || ""} onChange={handleChange} /></div>
+                    <div><label style={lbl}>ตำแหน่งผู้ติดต่อ</label><input className="input" name="contactPosition" value={form.contactPosition || ""} onChange={handleChange} placeholder="เช่น HR, CEO" /></div>
+                </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10, borderTop: '1px solid #e2e8f0', paddingTop: 20 }}>
+                <button type="submit" className="btn">💾 บันทึกข้อมูลบริษัท</button>
+            </div>
+        </form>
+    )
+}
+
+const lbl = { display: 'block', fontSize: 12, fontWeight: 600, color: '#64748b', marginBottom: 4 };
