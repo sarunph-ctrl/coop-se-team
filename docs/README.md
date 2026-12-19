@@ -2,6 +2,7 @@
 
 | ที่อยู่ | เนื้อหา |
 |---|---|
+| [`template-guide.md`](template-guide.md) | คู่มืออ้างอิงระบบต้นแบบและขั้นตอนติดตั้งเพื่อใช้พัฒนาต่อยอด |
 | [`design/er-diagram.md`](design/er-diagram.md) | แผนภาพฐานข้อมูล (สร้างจาก schema ด้วย `node backend/scripts/er_diagram.js`) |
 | [`history/CHANGELOG-detailed.md`](history/CHANGELOG-detailed.md) | บันทึกการเปลี่ยนแปลงทุกครั้ง (พ.ค.–พ.ย. 2569) — ฉบับสรุปอยู่ที่ `CHANGELOG.md` ใน root |
 | `planning.md` | แผนปรับ UX/UI ช่วงแรกของโครงการ |

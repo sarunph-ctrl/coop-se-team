@@ -70,3 +70,7 @@ node_modules/
 *.pfx
 *.p12
 *.tsbuildinfo
+
+# Course submissions reviewed by the teaching assistant
+!submission/**/*.pdf
+!submission/**/testcases_*.txt
